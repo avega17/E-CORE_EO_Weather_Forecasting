@@ -1,0 +1,76 @@
+{
+  "schema": 1,
+  "source_repo": "nvidia/stormscope-goes-mrms",
+  "source_url": "https://huggingface.co/nvidia/stormscope-goes-mrms",
+  "role": "Read-only CONUS checkpoint reference inspection (Sprint 0). Not carried over as Puerto Rico terrain; PR uses Copernicus GLO-30 DEM.",
+  "retired_workaround": {
+    "asset": "caribbean-elevation.tif (NOAA ETOPO 2022 60s empirical approximation)",
+    "flag": "--allow-approximate-topography",
+    "status": "retired_not_carried_over",
+    "reason": "Empirical Flash smoke-test workaround; 11.6% of PR crop fell outside [0, 1] because the Puerto Rico Trench and deep basins drop below the CONUS minimum bathymetry (~-5,692 m)."
+  },
+  "grid": {
+    "shape": [1059, 1799],
+    "lat_bounds_deg": [21.138123, 52.615654],
+    "lon_bounds_deg": [-134.095474, -60.917194],
+    "center_spacing_km": {"dx": 2.9997, "dy": 3.0002, "lat": 38.497, "lon": -97.506}
+  },
+  "topo_npy": {
+    "dtype": "float32",
+    "finite_fraction": 1.0,
+    "min": 0.0,
+    "max": 1.0,
+    "mean": 0.535782,
+    "std": 0.20674,
+    "percentiles": {"p01": 0.02913, "p25": 0.493683, "p50": 0.602459, "p75": 0.649598, "p99": 0.845729},
+    "argmin_lat_lon": [25.0221, -72.0099],
+    "argmax_lat_lon": [39.0205, -106.479],
+    "includes_ocean_bathymetry": true,
+    "empirical_linear_fit_elev_m": {
+      "n_points": 13,
+      "slope_range_m": 9788.72,
+      "intercept_min_m": -5691.52,
+      "implied_max_m": 4097.21,
+      "implied_sea_level_0m": 0.581436,
+      "note": "Approximate fit against 13 flat/low-relief CONUS benchmarks; not NVIDIA's documented training formula."
+    }
+  },
+  "nexrad_proximity_npy": {
+    "dtype": "float32",
+    "min": 0.0,
+    "max": 1.0,
+    "mean": 0.24118,
+    "std": 0.24018,
+    "pixels_eq_1": 1,
+    "argmax_lat_lon": [39.7608, -85.2598],
+    "normalization": "sum of Gaussians normalized by CONUS domain maximum",
+    "isolated_station_fit_klgx_west": {
+      "gaussian_sigma_km": 150.01,
+      "amplitude": 0.11542,
+      "gaussian_rmse": 0.003486,
+      "exponential_rmse": 0.004712
+    },
+    "eastern_neighbor_tail_check_kcbw_east": {
+      "gaussian_sigma_km": 182.72,
+      "amplitude": 0.11408,
+      "gaussian_rmse": 0.003727
+    }
+  },
+  "mrms_coverage_mask_npy": {
+    "dtype": "bool",
+    "true_count": 331217,
+    "total_count": 1905141,
+    "fraction_true": 0.173854,
+    "semantics": "True = OUTSIDE/MASKED-OUT radar coverage (ocean, Mexico, far edges); False = VALID MRMS coverage",
+    "prox_where_true": [0.0, 0.042327],
+    "prox_where_false": [0.000036, 1.0]
+  },
+  "normalization_stats": {
+    "goes_order": ["abi01c", "abi02c", "abi03c", "abi07c", "abi08c", "abi09c", "abi10c", "abi13c"],
+    "goes_means": [0.08988131582736969, 0.06726722419261932, 0.08482413738965988, 283.19573974609375, 236.43109130859375, 245.13491821289062, 253.13160705566406, 277.25555419921875],
+    "goes_stds": [0.13961493968963623, 0.12360817193984985, 0.14791880548000336, 18.26702117919922, 7.908914566040039, 9.812725067138672, 11.652153968811035, 20.398359298706055],
+    "mrms_order": ["refc", "refc_base"],
+    "mrms_means": [-8.009832382202148, -8.504910469055176],
+    "mrms_stds": [7.0792012214660645, 6.187208652496338]
+  }
+}

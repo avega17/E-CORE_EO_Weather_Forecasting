@@ -110,6 +110,7 @@ and installs the notebook dependencies. Never store credentials in a notebook.
 - [Mentor implementation review](docs/goes_parallel_pipeline.md)
 - [StormScope](docs/StormScope-paper-notes.md) and [CorrDiff](docs/StormScope-paper-notes.md) research notes
 - [Current plan](docs/development_plan.md), [documentation consolidation](docs/developer_guide.md) and [agent instructions](AGENTS.md)
+- [PV-S3 single-node proto-lakehouse & StormScope V2 PR blueprint](docs/pvs3_pilot/README.md) — planning suite covering DuckLake 1.1 + Quack v3, dbt v2/v1, causal SQL, GLM/DEM/parallax, V2 fine-tuning, COST benchmarks, and agent skills.
 
 Use `scripts/dataset_jobs.py` for operational jobs and `scripts/dataset_report.py`
 for research reports. The portable MRMS wrapper is `jobs/mrms_study.sh`; configure
