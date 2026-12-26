@@ -95,10 +95,10 @@ ecore_lakehouse:
           alias: ecore_lake
           options:
             data_path: "/eagle/lighthouse-upr/ecore_eo_datasets/lakehouse/"
-    cluster_3node:
+    cluster_3node:                   # Future Sprint 5 (3-node PV-S3 cluster only, NOT pilot)
       type: duckdb
       path: ":memory:"
-      threads: 1                     # Split-plane: metadata SQL only via Slab-011
+      threads: 1                     # Split-plane metadata SQL via Slab-011; bulk S3 direct from Cubo³ MinIO
       extensions: [ducklake, quack, spatial, httpfs]
       attach:
         - path: "ducklake:quack:slab-011.lan:9494"
@@ -427,4 +427,4 @@ SELECT count(*) AS snapshots, max(snapshot_time) AS latest FROM ducklake_snapsho
 SELECT table_name, file_count, file_size_bytes FROM ducklake_table_info('ecore_lake') ORDER BY file_size_bytes DESC;
 ```
 
-**Two-component stop-and-copy backup:** DuckLake's backup docs require **stopping the Quack server** before running `COPY FROM DATABASE` on the underlying `.ducklake` file (online backups are only native on the PostgreSQL 17 twin via `pg_dump`/PITR). Always back up **both** (a) the SQL catalog and (b) the matching `DATA_PATH` Parquet prefix. Sync snapshots atomically to `/eagle` (or Cubo³ ZFS + R2) after every clean run, and **quarantine any DuckLake Spec 2.0 testing** (`AUTOMATIC_MIGRATION true`) to a cloned shadow catalog because migrations are irreversible.
+**Two-component stop-and-copy backup:** DuckLake's backup docs require **stopping the Quack server** before running `COPY FROM DATABASE` on the underlying `.ducklake` file (online backups are only native on the PostgreSQL 17 twin via `pg_dump`/PITR). Always back up **both** (a) the SQL catalog and (b) the matching `DATA_PATH` Parquet prefix. Sync closed pilot snapshots atomically to `/eagle` (Polaris) or a separate local/backup path (Surya-III); Cubo³ ZFS + Cloudflare R2 apply only after Sprint 5 cutover to the 3-node PV-S3 cluster. **Quarantine any DuckLake Spec 2.0 testing** (`AUTOMATIC_MIGRATION true`) to a cloned shadow catalog because migrations are irreversible.

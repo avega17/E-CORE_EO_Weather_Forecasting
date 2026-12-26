@@ -3,7 +3,8 @@ name: ecore-ducklake-quack
 description: >
   Create, attach, tune, compact, back up, or troubleshoot E-CORE DuckLake 1.1
   catalogs and Quack protocol v3 servers (port 9494) on DuckDB 2.0.1+ LTS across
-  Surya-III, ALCF Polaris, and the 3-node PV-S3 cluster.
+  Surya-III (single-node POSIX), ALCF Polaris (shared /eagle Lustre), and the
+  future 3-node PV-S3 cluster (Sprint 5).
 ---
 
 # E-CORE DuckLake 1.1 & Quack v3 Operations
@@ -16,10 +17,18 @@ environments (`ecore-weather`, `ecore-processing`, `ecore-model`,
 (`duckdb>=2.0.1,<2.1` — MotherDuck blocks `2.0.0`; smoke-tested on `2.0.1` with
 `ducklake` `08089b16dc` and `quack` `3bc63c01f8`).
 
+## Environment Topology (Keep Separate!)
+
+| Environment | Catalog DB Location | `DATA_PATH` (Bulk Parquet) | Transport / Security |
+| --- | --- | --- | --- |
+| **Single-node pilot (Surya-III, POSIX, no S3)** | Local Linux NVMe (`metadata.ducklake`) | `/mnt/p/ecore_eo_datasets/lakehouse/` (or local NVMe) | Loopback `127.0.0.1:9494`; no reverse proxy needed. |
+| **ALCF Polaris (1- or multi-node PBS, no S3)** | Head-node `/local/scratch` (synced cleanly to `/eagle` after server stop) | `/eagle/lighthouse-upr/ecore_eo_datasets/lakehouse/` (**shared Lustre filesystem mounted on every Polaris node** — no multi-node storage access barrier!) | Head-node private fabric (`DISABLE_SSL true` strictly on isolated fabric, or TLS proxy). Never put live `.ducklake`/`.sqlite` DBs on Lustre. |
+| **Future 3-node PV-S3 cutover (Sprint 5 only)** | Dedicated **Slab-011** (16 GB M1 Mac Mini; cap `memory_limit = '10GB'` so buffers don't starve macOS) | `s3://pvs3-ecore/lakehouse/` (**Cubo³ MinIO** over 10GbE) | Private VLAN firewall or Nginx/Caddy unbuffered TLS proxy (`256M` body cap, `600s` timeouts, HTTP/1.1 keep-alive). |
+
 ## Connection, Split-Plane & Security Rules
 
 - **Always use split-plane `ducklake:quack:`** (never direct `quack:` for bulk
-  scans, which routes Parquet I/O through the catalog host):
+  scans, which funnels Parquet/Zarr I/O through the catalog server process):
   ```sql
   INSTALL ducklake; LOAD ducklake;
   INSTALL quack; LOAD quack;
@@ -28,28 +37,23 @@ environments (`ecore-weather`, `ecore-processing`, `ecore-model`,
     TOKEN getenv('ECORE_QUACK_TOKEN'),
     SCOPE 'quack:<host>:9494'
   );
-  ATTACH 'ducklake:quack:<host>:9494' AS ecore_lake (DATA_PATH '<abs-shared-path>');
+  ATTACH 'ducklake:quack:<host>:9494' AS ecore_lake (DATA_PATH '<abs-data-path>');
   USE ecore_lake;
   ```
 - **Default port & URI:** Port **`9494`**, no `//` slashes, no `/ecore` URL path.
   DuckDB `2.0.1+` requires explicit **host and port** scoping on `CREATE SECRET`.
-- **TLS & security (`duckdb-quack#325`, `#339`, `#366`):** Never rely on
-  SQL-macro `quack_authentication_function` / `quack_authorization_function`
-  hooks (writable by any authenticated client, no principal, CTE read-only
-  bypass, `enable_external_access=false` ignored). Keep Quack strictly on a
-  private VLAN firewall or behind Nginx (`proxy_buffering off`,
-  `client_max_body_size 256M`, `proxy_read_timeout 600s`, HTTP/1.1 keep-alive)
-  or Caddy (`flush_interval -1`, `max_size 256MB`). Treat
-  `allow_other_hostname = true` as test-only. Cap `memory_limit` on 16 GB hosts
-  (e.g., `10GB` on Slab-011).
+- **Security (`duckdb-quack#325`, `#339`, `#366`):** Never rely on SQL-macro
+  `quack_authentication_function` / `quack_authorization_function` hooks
+  (writable by any authenticated client, no principal, CTE read-only bypass,
+  `enable_external_access=false` ignored). Treat `allow_other_hostname = true`
+  as test-only; keep remote Quack on a private VLAN firewall or behind an
+  unbuffered TLS proxy (`proxy_buffering off` / `flush_interval -1`).
 - **Always call `USE ecore_lake;`** immediately after `ATTACH`.
 
 ## Storage, Flat Schemas & GeoParquet Rules
 
-- **Catalog metadata DB:** Always Linux-local (never on `/mnt/p` or `hf://`).
-- **`DATA_PATH`:** Absolute path shared by every client (e.g.,
-  `/eagle/lighthouse-upr/ecore_eo_datasets/lakehouse/` or
-  `s3://pvs3-ecore/lakehouse/`). Never use `/local/scratch` for multi-node jobs.
+- **Catalog metadata DB:** Always Linux-local (never on `/mnt/p`, Lustre, or
+  `hf://`). Never set multi-node `DATA_PATH` to node-local `/local/scratch`.
 - **Flat schemas only:** Keep `raw`, `staging`, `curated` flat (avoid DuckLake
   1.1 nested schemas — MotherDuck does not yet support them or Quack!).
 - **External GeoParquet registration:** Write `GEOPARQUET_VERSION 'V2'` or
