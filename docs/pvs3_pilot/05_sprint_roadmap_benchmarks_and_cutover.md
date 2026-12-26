@@ -22,14 +22,14 @@ This roadmap turns the blueprint into **six gated implementation sprints** (Spri
 - **Entry gate:** Sprint 0 static/env gates green.
 - **Deliverables:**
   - `config/profiles/{pilot_surya,pilot_polaris,cluster_3node}.yml` & `config/variants/pr_*.yml`.
-  - `src/ecore_weather/catalog/{config.py,ducklake.py,register.py,telemetry.py}` (including SQLite 1-node & PostgreSQL 12+ multi-node fallbacks).
-  - **dbt compatibility gate:** Test `dbt` v2 (`catalogs.yml`, `use_catalogs_v2: true`) against DuckDB 2.0 LTS / DuckLake 1.1 / Quack v3; fall back cleanly to Python `dbt-duckdb` (`profiles.yml`) if the pinned ADBC driver lags.
-  - Initialize `dbt/` medallion (`raw.*`, `staging.*`, `curated.*`), import existing `archive_index.duckdb` / `report.duckdb` / `preparation/*.parquet` zero-copy (`ducklake_add_data_files`), register all existing 5.5-yr GOES + MRMS ZIPs read-only.
-  - Implement `src/ecore_weather/sources/dem.py` (Copernicus GLO-30 COG mosaic, ocean=`0.0 m`, conservative block average onto master LCC grids) and TJUA Gaussian radar proximity.
+  - `src/ecore_weather/catalog/{config.py,ducklake.py,register.py,telemetry.py}` (Quack split-plane primary, **PostgreSQL 17 active RQ1 benchmark twin**, SQLite 1-node fallback).
+  - **DuckDB `2.0.1` / `2.0.2 LTS` acceptance suite & dbt setup:** Default to **`dbt-duckdb` (`threads: 1` on Quack; parallel builds on PG 17 twin)**; keep dbt v2 `catalogs.yml` as secondary eval only. Verify live patch status of `ducklake#1267` (rollback), `#1805` (external Parquet deletion on conflict cleanup), `#1924` (whole-file delete stats), `#1847` (commit scaling), `duckdb-quack#332` (concurrent cursors), and `#354` (5 s write timeout).
+  - Initialize `dbt/` medallion (flat `raw.*`, `staging.*`, `curated.*` for MotherDuck parity), import existing `archive_index.duckdb` / `report.duckdb` / `preparation/*.parquet` zero-copy (`GEOPARQUET_VERSION 'V2'` or `'BOTH'` for `ducklake_add_data_files`), register all existing 5.5-yr GOES + MRMS ZIPs read-only.
+  - Implement `src/ecore_weather/sources/dem.py` (Copernicus GLO-30 COG mosaic, ocean=`0.0 m`, conservative block average onto master LCC grids) and TJUA Gaussian (`σ = 150 km`) radar proximity.
   - Retire remaining `native.icechunk` code path from [`process_catalog.py:80-172`](../../src/ecore_weather/processing/process_catalog.py#L80-L172) and `pyproject.toml:27` after verifying zero active callers.
-  - Execute the **September 2022 (Hurricane Fiona) COST & Quack concurrency benchmark** (Section 2 below) on Surya-III (`1` thread vs. up to `16C/32T`) and Polaris (`1` thread vs. `32C/64T`, 1-node and optional 2-node PBS debug job).
-- **Required tests:** Synthetic causality test (4/6/9/11 min gaps, no-reuse ties), DuckLake `set_option` non-rollback guard, Quack token auth + remote `DISABLE_SSL` / TLS test, concurrent 16-writer stress test (evaluating whether Quack passes or triggers SQLite/Postgres fallback), `dbt test` (uniqueness, `>=24h` buffer, URI resolution, zero corrupt IDs).
-- **Exit gate:** Zero data loss, 100% URI resolution on registered ZIPs, `curated.pilot_benchmarks` populated with baseline COST numbers, Quack stability go/no-go documented.
+  - Execute the **September 2022 (Hurricane Fiona) COST & Quack vs. PostgreSQL 17 concurrency benchmark** (Section 2 below) on Surya-III (`1` thread vs. up to `16C/32T`) and Polaris (`1` thread vs. `32C/64T`, 1-node and optional 2-node PBS debug job).
+- **Required tests:** Synthetic causality test (4/6/9/11 min gaps, no-reuse ties), DDL pre-creation check, `con.execute()`-only idempotent write check (no `con.sql().fetchall()` / `PREPARE`+`EXECUTE` / `Appender` / `ROLLBACK`-dependent recovery), Quack host+port secret auth + TLS/VLAN test, concurrent 16-writer stress test (Quack vs. PG 17), `dbt test` (uniqueness, `>=24h` buffer, URI resolution, zero corrupt IDs).
+- **Exit gate:** Zero data loss, 100% URI resolution on registered ZIPs, `curated.pilot_benchmarks` populated with Quack + PG 17 COST numbers, Quack stability & `#1805` status documented.
 
 ### Sprint 2 — GLM-L2-LCFA Streaming Ingestion & `pr_3km_raw` Bundle (Weeks 3–4)
 
@@ -67,11 +67,11 @@ This roadmap turns the blueprint into **six gated implementation sprints** (Spri
 
 - **Checklist:**
   1. Deploy **MinIO** on **Cubo³** (12 TB striped ZFS + 12 TB RAID-1 DAS scheduled backups) and mirror `lakehouse/` and `variants/` buckets (verify SHA-256).
-  2. Move the DuckDB 2.0 + DuckLake 1.1 + **Quack** daemon from Surya-III loopback to dedicated **Slab-011** (Thunderbolt 3 NVMe), fronted by TLS reverse proxy (or isolated VLAN policy).
-  3. Restore / copy `metadata.ducklake` + update `OVERRIDE_DATA_PATH true` (only after full backup!) to point at `s3://pvs3-ecore/lakehouse/`.
-  4. Switch active profile from `pilot_surya.yml` → **`cluster_3node.yml`** with **zero changes** to `dbt/models/*.sql` or `src/ecore_weather/processing/*.py`.
-  5. Re-run the exact **Sep 2022 Hurricane Fiona COST & Quack concurrency suite** over 10GbE LAN to isolate object-storage + network disaggregation overhead vs. the Sprint 1 local POSIX + loopback baseline (feeding PV-S3 thesis Chapter 4 / RQ1).
-  6. Keep `pilot_surya` read-only snapshot until `cluster_3node` passes full parity checks (`COUNT(*)`, row checksums, `dbt test`, Zarr read-back hash match).
+  2. Move the DuckDB `2.0.1+`/`2.0.2` + DuckLake 1.1 + **split-plane Quack** daemon **and PostgreSQL 17 twin** to dedicated **Slab-011** (Thunderbolt 3 NVMe, `memory_limit = '10GB'`), binding `localhost:9494` behind a private VLAN firewall + Caddy (`flush_interval -1`, `max_size 256MB`) or Nginx (`proxy_buffering off`, `client_max_body_size 256M`, `proxy_read_timeout 600s`, HTTP/1.1 keep-alive).
+  3. Stop Quack server cleanly, perform consistent `COPY FROM DATABASE` backup to Cubo³ ZFS + Cloudflare R2, and update `OVERRIDE_DATA_PATH true` (only after full backup!) to point at `s3://pvs3-ecore/lakehouse/`.
+  4. Switch active profile from `pilot_surya.yml` → **`cluster_3node.yml`** (`ducklake:quack:slab-011.lan:9494` split-plane, so Surya-III streams GeoParquet directly from Cubo³ MinIO!) with **zero changes** to `dbt/models/*.sql` or `src/ecore_weather/processing/*.py`.
+  5. Re-run the exact **Sep 2022 Hurricane Fiona COST & Quack vs. PG 17 concurrency suite** over 10GbE LAN to isolate object-storage + network disaggregation overhead vs. the Sprint 1 local POSIX + loopback baseline (feeding PV-S3 thesis Chapter 4 / RQ1).
+  6. Keep `pilot_surya` read-only snapshot until `cluster_3node` passes full parity checks (`COUNT(*)`, row checksums, `dbt test`, Zarr read-back hash match). If DuckLake Spec 2.0 enters preview in late Spring 2027, **test only in a cloned shadow catalog** (branching `#2008`/`#2011`, REST API `rest_metadata_manager.cpp`, protected snapshots) — never auto-migrate the live catalog.
 
 ## 2. PV-S3 RQ1 COST & Concurrency Benchmark Protocol
 
@@ -81,10 +81,10 @@ Grounded in McSherry, Isard & Murray (*Scalability! But at what COST?*, [USENIX 
 - **Mandatory controlled pause:** Stop active fetching and background DAS readers before benchmark runs. Record cache state (`fresh app cache`, **never** claim cold OS page cache unless explicitly dropped/measured!).
 - **Single-thread baseline (`COST` denominator):** Competent single-process, `threads=1, dask_workers=1` run measuring: archive registration → staging/causal SQL → 1-day/1-month Zarr read-back & chunk compression ratio.
 - **Scaling & tuning matrix:**
-  - **Surya-III (16C/32T):** `{1, 4, 8, 16, 32}` workers against loopback Quack (`:9494`), plus comparison against `ducklake:sqlite:`.
-  - **Polaris (32C/64T/node):** `{1, 8, 16, 32, 64}` workers on 1 node against head-node Quack; optional 2–3 node PBS test over interconnect writing to `/eagle`.
-  - **DuckLake inlining sweep:** `data_inlining_row_limit ∈ {0, 10, 100, 500, 1000}` measuring commit latency (`p50/p95`), retry counts, Parquet file count created, compaction flush time, and aggregation query time.
-- **Required separate metrics (never conflate):** Listed source bytes, transferred bytes, logical uncompressed bytes, retained compressed bytes, elapsed wall time, summed CPU time, summed process RSS (explicitly noting shared-page double-counting — not unique RAM or GPU VRAM!), Quack commit count/latency/retries, and Zarr chunk read latency (`1`/`6`/`12`-frame windows). Delete successful disposable benchmark stores afterward.
+  - **Surya-III (16C/32T):** `{1, 4, 8, 16, 32}` workers against loopback split-plane Quack (`:9494`), **PostgreSQL 17 twin (`ducklake:postgres:`, `ducklake_max_retry_count = 100`)**, and `ducklake:sqlite:`. *(Reframe vs. older DuckLake 1.0 claims: PG 17 now supports `VARIANT` inlining via `BYTEA` at ~0.13 s/100k rows; measure remaining `UBIGINT`/date/nested `VARCHAR` translation and contention retry latency!)*
+  - **Polaris (32C/64T/node):** `{1, 8, 16, 32, 64}` workers on 1 node against head-node Quack/PG 17; optional 2–3 node PBS test over interconnect writing to `/eagle`.
+  - **DuckLake inlining & pruning sweeps:** `data_inlining_row_limit ∈ {0, 10, 100, 500, 1000}` measuring commit latency (`p50/p95`), retry counts, Parquet file count created, compaction flush time, and aggregation query time. Separately instrument **catalog-level file skipping vs. Parquet row-group skipping** on `GEOMETRY` `&&` bbox filters (PR `#770` left spatial file-level pruning as `TODO`).
+- **Required separate metrics (never conflate):** Listed source bytes, transferred bytes, logical uncompressed bytes, retained compressed bytes, elapsed wall time, summed CPU time, summed process RSS (explicitly noting shared-page double-counting — not unique RAM or GPU VRAM!), Quack/PG commit count/latency/retries, and Zarr chunk read latency (`1`/`6`/`12`-frame windows). Delete successful disposable benchmark stores afterward.
 
 ## 3. ALCF Eagle 10 TB Storage Budget (Planning Estimate)
 
@@ -109,13 +109,16 @@ Project quota on `/eagle/lighthouse-upr` is **10 TB decimal** (confirmed Oct 24,
 
 | Risk | Severity | Likelihood | Mitigation |
 | --- | :---: | :---: | --- |
-| **Quack pre-release bugs / hang under multi-node Polaris concurrency** | High | Medium | Behind `catalog/ducklake.py` abstraction; Sprint 1 16–32 writer stress gate; fallback to `ducklake:sqlite:` (1-node) or `ducklake:postgres:` (multi-node). |
-| **dbt v2 ADBC DuckDB pin lags DuckDB 2.0 / DuckLake 1.1 / Quack v3** | Medium | Medium | Sprint 1 compatibility gate; dual config ready (`catalogs.yml` vs. Python `dbt-duckdb` `profiles.yml`). |
-| **DuckLake `SET SORTED BY` parallel insert produces overlapping files** (`#1376`) | Medium | High | Explicit single-threaded post-load compaction pass on `staging.*`. |
+| **Quack v3 silent bugs (`#282/#374` double-exec, `#332` cancel, `#354` 5 s timeout, `#367` lease drop, `#172` CTAS crash)** | High | High | Split-plane `ducklake:quack:`, `con.execute()` idempotent writes, `dbt-duckdb` `threads: 1`, pre-create DDL, Sprint 1 acceptance suite, **active PG 17 twin** for zero-code failover. |
+| **DuckLake 1.1 regressions (`#1267` broken `ROLLBACK`, `#1805` external-Parquet delete, `#1847/#1858` stats bloat, `#1924` delete stats)** | High | Medium | Never depend on `ROLLBACK` on Quack; verify `#1805` patched before concurrent `ducklake_add_data_files()`; avoid ephemeral tables; single-writer windowed maintenance + stop-and-copy backups. |
+| **Quack SQL-macro security gaps (`#325`, `#339`, `#366`, CTE bypass)** | High | Medium | Trusted single-team private VLAN firewall + TLS reverse proxy; host+port scoped `CREATE SECRET`; never rely on SQL auth/authz macros for multi-tenant isolation. |
+| **dbt v2 ADBC driver cannot load `httpfs`/`spatial`/`ducklake`** | Medium | High | Default to Python **`dbt-duckdb` (`1.11.x` / `1.12.x`)** with `threads: 1` on Quack; keep dbt v2 `catalogs.yml` as optional future evaluation only. |
+| **DuckLake `SET SORTED BY` parallel insert produces overlapping files** (`#1376`, `#1894`) | Medium | High | Explicit single-threaded windowed compaction pass on `staging.*`. |
+| **Accidental DuckLake Spec 2.0 auto-migration (irreversible)** | High | Low–Med | Pin `DUCKLAKE_VERSION '1.1'` and `AUTOMATIC_MIGRATION false`; test Spec 2.0 branching/REST only on cloned shadow catalogs. |
 | **Polaris A100 (SM 8.0) vs. Colab L4 (SM 8.9) CUDA/NATTEN/Earth2Grid mismatch** | High | Medium | Validate `environment-model.yml` + `TORCH_CUDA_ARCH_LIST="8.0"` in a PBS debug node *before* Sprint 3 training submissions. |
 | **`physicsnemo.experimental.peft` API drift between `2.2.2` and `26.08`/`26.11` docs** | Medium | Medium | Inspect installed `physicsnemo==2.2.2` module directly in Sprint 3; keep differential-LR full FT (`E2`) as zero-PEFT-dependency fallback. |
 | **CONUS `topo.npy` bathymetry vs. land-only Copernicus GLO-30 (`ocean = 0.0 m`)** | High | Medium | Sprint 0 audit done ([`hf_static_parity.json`](hf_static_parity.json)): ETOPO Flash workaround retired; keep `topo_copernicus_m` separate from zero-shot CONUS Teacher `E0` input, and assert `mrms_coverage_mask` sign (`True = masked-out` in HF). |
 | **2025–2026 H1 MRMS RQI shift biases static loss masks across splits** | Medium | Medium | Audit monthly RQI distributions across 2021–2026 first; decouple empirical TJUA coverage mask from single-year RQI snapshots. |
 | **Full-study `1 km` paired variants exceed 10 TB Eagle quota** | High | High | Require `myprojectquotas` + sample-based empirical compression estimate + `5%` reserve; use `512×512` crop or temporal blocks. |
-| **ALCF Polaris proxy / TLS policy blocks non-local Quack HTTP** | Medium | Low–Med | Confirm internal HSNet traffic rules; use `allow_other_hostname=true` + ephemeral token + TLS proxy or Postgres fallback. |
-| **Unintended modification of active DuckDB 1.x ingestion envs/files** | High | Low | Strictly isolate `environment-lakehouse.yml`; read-only scans of `raw/` and snapshots of legacy `.duckdb` files. |
+| **ALCF Polaris proxy / TLS policy blocks non-local Quack HTTP** | Medium | Low–Med | Confirm internal HSNet traffic rules; use TLS proxy / isolated VLAN or active **PG 17** twin. |
+| **Unintended modification of active DuckDB 1.x ingestion envs/files** | High | Low | Strictly isolate `environment-lakehouse.yml` (`duckdb>=2.0.1,<2.1`); read-only scans of `raw/` and snapshots of legacy `.duckdb` files. |

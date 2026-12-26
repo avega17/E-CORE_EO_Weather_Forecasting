@@ -13,20 +13,21 @@ Before writing any DDL or dbt model, honor these hard DuckLake 1.1 invariants:
 3. **Always run `USE ecore_lake;` after `ATTACH`:** Otherwise DDL silently writes into DuckDB's transient `:memory:` database.
 4. **Reserved internal column prefix (`_ducklake_*`):** DuckLake 1.1 prefixes internal inlining metadata columns with `_ducklake_` (`_ducklake_row_id`, `_ducklake_begin_snapshot`, `_ducklake_end_snapshot`), freeing user column names `row_id`, `begin_snapshot`, and `end_snapshot` while reserving `_ducklake_*`.
 5. **Opt-in catalog migration only:** Specify `DUCKLAKE_VERSION '1.1'` when creating a new pilot catalog. Never rely on implicit upgrades; back up the catalog first, then attach with `AUTOMATIC_MIGRATION true` only during a planned maintenance window.
-6. **Backend caveats:** Do **not** use MySQL as a catalog backend (explicitly discouraged in official DuckLake docs due to connector limitations). With `SQLite`, always use `sqlite:` prefix or `META_TYPE 'sqlite'`. With **Quack**, `DATA_PATH` must be an absolute shared path (relative paths resolve against each client's CWD), `CALL ... set_option(...)` is **not undone by `ROLLBACK`**, and `PRAGMA database_size` returns `0` for the remote metadata catalog.
-7. **Batch commits to limit snapshot churn:** While DuckLake handles millions of snapshots cheaply, avoid single-row auto-commit loops inside parallel ingestion workers. Batch per-band-month or per-8-scan receipt commits, combined with per-table `data_inlining_row_limit`.
-8. **Avoid `ducklake#1376` overlapping sorted files:** DuckLake 1.1 supports inline `PARTITIONED BY (...) SORTED BY (...)` in `CREATE TABLE`, but parallel `INSERT` can interleave batches into overlapping key ranges ([ducklake#1376](https://github.com/duckdb/ducklake/issues/1376)). After bulk loads, run a **single-threaded compaction / rewrite pass** on `staging.*` so file min/max pruning ranges are disjoint.
+6. **Backend caveats:** Do **not** use MySQL as a catalog backend (explicitly discouraged in official DuckLake docs). With `SQLite`, always use `sqlite:` prefix or `META_TYPE 'sqlite'`. With **Quack**, `DATA_PATH` must be an absolute shared path, `CALL ... set_option(...)` is not undone by `ROLLBACK`, `ROLLBACK` itself silently fails ([ducklake#1267](https://github.com/duckdb/ducklake/issues/1267)), and `PRAGMA database_size` returns `0`.
+7. **Batch commits, pre-create DDL & avoid snapshot bloat:** Avoid per-job ephemeral tables and single-row auto-commit loops. Pre-create all `CREATE SCHEMA` / `CREATE TABLE IF NOT EXISTS` once on a single connection before spawning parallel workers ([duckdb-quack#172](https://github.com/duckdb/duckdb-quack/issues/172)). Batch commits to prevent PostHog-style dead-stats bloat ([ducklake#1847](https://github.com/duckdb/ducklake/issues/1847), [ducklake#1858](https://github.com/duckdb/ducklake/issues/1858) `ObjectCache` mutex stalls during `ducklake_expire_snapshots`).
+8. **External Parquet (`GEOPARQUET_VERSION 'V2'`) & regression checks:** Any pipeline registering pre-built GeoParquet via `ducklake_add_data_files()` **must write `GEOPARQUET_VERSION 'V2'` or `'BOTH'`** (default GeoParquet v1 BLOBs are rejected). Verify [ducklake#1805](https://github.com/duckdb/ducklake/issues/1805) (conflict cleanup deleting external Parquet) is patched before combining `ducklake_add_data_files()` with concurrent Quack writers, and track [ducklake#1924](https://github.com/duckdb/ducklake/issues/1924) (whole-file `DELETE` wiping column stats).
+9. **Avoid `ducklake#1376` / `#1894` overlapping sorted files:** DuckLake 1.1 supports inline `PARTITIONED BY (...) SORTED BY (...)` in `CREATE TABLE`, but parallel `INSERT` can interleave batches into overlapping key ranges ([ducklake#1376](https://github.com/duckdb/ducklake/issues/1376)). After bulk loads, run a **single-threaded windowed compaction pass** on `staging.*` so file min/max pruning ranges are disjoint.
 
-## 2. dbt Configuration: dbt v2 (Fusion) vs. Legacy `dbt-duckdb`
+## 2. dbt Configuration: `dbt-duckdb` (Default) vs. dbt v2 (Fusion)
 
-Per [DuckDB Now Ships inside dbt v2 (Sep 22, 2026)](https://duckdb.org/2026/09/22/dbt-fusion), **dbt v2** (Rust Fusion engine, released Sep 14, 2026) ships a built-in DuckDB ADBC driver with native `catalogs.yml` support and Parquet-backed lineage metadata (`target/info_schema/v1/`). However, dbt v2 **pins its own DuckDB version**.
+Per [DuckDB Now Ships inside dbt v2 (Sep 22, 2026)](https://duckdb.org/2026/09/22/dbt-fusion), **dbt v2** (Rust Fusion engine, Sep 14, 2026) ships a built-in DuckDB ADBC driver with native `catalogs.yml` support and Parquet-backed lineage metadata (`target/info_schema/v1/`). However, **its bundled Rust/ADBC driver cannot load `httpfs`, `spatial`, or `ducklake` without manually installing an external `dbc` driver** and still warns on direct external file scans. **Default to Python `dbt-duckdb` (`1.11.x` / `1.12.x`) for Spring 2027.**
 
-| Criterion | dbt v2 (`dbt` / `dbt-oss` Fusion) | Legacy Python `dbt-duckdb` (dbt Core v1) |
+| Criterion | Python `dbt-duckdb` (`1.11.x` / `1.12.x`, **Default**) | dbt v2 (`dbt` / `dbt-oss` Fusion, **Secondary Eval**) |
 | --- | --- | --- |
-| **DuckLake config** | Native **`catalogs.yml`** + `flags: {use_catalogs_v2: true}` | `profiles.yml` `attach:` block |
-| **SQL checking & lineage** | Static SQL comprehension + local column-level lineage in `target/info_schema/v1/dbt.column_lineage` | Compile-time Jinja only; runtime SQL errors |
-| **DuckDB / Quack version** | Uses **pinned DuckDB build** inside ADBC driver | Uses Conda env's `duckdb>=2.0` |
-| **Sprint 1 adoption gate** | **Preferred** *if* pinned ADBC driver supports DuckLake 1.1 + Quack protocol v3 | **Fallback** if dbt v2's pinned DuckDB lags Quack v3 |
+| **DuckLake config** | `profiles.yml` `attach:` block (supports `partitioned_by` / `sorted_by`) | Native **`catalogs.yml`** + `flags: {use_catalogs_v2: true}` |
+| **SQL checking & lineage** | Compile-time Jinja; runtime SQL errors | Static SQL comprehension + `target/info_schema/v1/dbt.column_lineage` |
+| **DuckDB / Quack / extensions** | Uses Conda env's `duckdb>=2.0.1` + `httpfs`/`spatial`/`ducklake`/`quack` | Bundled ADBC driver **cannot load extensions** w/o external `dbc` |
+| **Quack concurrency rule** | **`threads: 1` mandatory on Quack targets** (`duckdb-quack#332`, `dbt-duckdb#865/#866/#882`); use PG 17 twin or local maintenance window for parallel builds | Re-evaluate once external `dbc` + DuckLake 1.1/2.0 REST mature |
 
 ### 2.1 Option A — dbt v2 (`dbt/dbt_project.yml` + `dbt/catalogs.yml`)
 
@@ -71,6 +72,7 @@ ecore_lakehouse:
     pilot_surya:
       type: duckdb
       path: ":memory:"
+      threads: 1                     # Mandatory on Quack (duckdb-quack#332 / dbt-duckdb#865/#882)
       extensions: [ducklake, quack, spatial, httpfs]
       secrets:
         - type: quack
@@ -86,6 +88,7 @@ ecore_lakehouse:
     pilot_polaris:
       type: duckdb
       path: ":memory:"
+      threads: 1                     # Use PG 17 twin for threads > 1
       extensions: [ducklake, quack, spatial, httpfs]
       attach:
         - path: "ducklake:quack:{{ env_var('ECORE_QUACK_HEAD_IP') }}:9494"
@@ -95,6 +98,7 @@ ecore_lakehouse:
     cluster_3node:
       type: duckdb
       path: ":memory:"
+      threads: 1                     # Split-plane: metadata SQL only via Slab-011
       extensions: [ducklake, quack, spatial, httpfs]
       attach:
         - path: "ducklake:quack:slab-011.lan:9494"
@@ -103,11 +107,11 @@ ecore_lakehouse:
             data_path: "s3://pvs3-ecore/lakehouse/"
 ```
 
-> **Note:** On dbt v1.12+, validate compatibility with `dbt parse --use-v2-parser` before migrating to v2. Always enforce `SET geometry_always_xy = true` when invoking DuckDB `spatial` functions (matching `.agents/skills/duckdb/spatial/SKILL.md`).
+> **Note:** On dbt `1.11.x` / `1.12.x`, keep `threads: 1` for Quack targets (`duckdb-quack#332`, `dbt-duckdb#865/#866/#882`) and run parallel builds on the PostgreSQL 17 twin or a local maintenance window. Always enforce `SET geometry_always_xy = true` when invoking DuckDB `spatial` functions (matching `.agents/skills/duckdb/spatial/SKILL.md`).
 
 ## 3. Medallion Schema (`raw.*`, `staging.*`, `curated.*`)
 
-DuckLake 1.1 supports **nested schemas** (`lake.raw.goes`), **DDL table options** (`WITH (parquet_compression = 'zstd', data_inlining_row_limit = ...)`), **`epoch_month(ts)`** Iceberg-aligned partitioning, and **`VARIANT` inlining** across DuckDB/SQLite/PostgreSQL. Keep the top-level medallion flat (`raw`, `staging`, `curated`) for clean dbt schema mapping and SQL readability.
+DuckLake 1.1 supports **nested schemas** (`lake.raw.goes`), **DDL table options** (`WITH (parquet_compression = 'zstd', data_inlining_row_limit = ...)`), **`epoch_month(ts)`** Iceberg-aligned partitioning, and **`VARIANT` inlining** across DuckDB/SQLite/PostgreSQL. **Keep the medallion strictly flat (`raw`, `staging`, `curated`)** — both for clean dbt mapping and because **MotherDuck does not yet support nested schemas (or Quack)** as of Dec 10, 2026. *(Cross-pillar note: PV-S3 Pillar 3 adds a `prepared` stage between `staging` and `curated`, standardizes on `EPSG:6566` / `PRVD02` `EPSG:6641`, and uses community `h3` with `h3_latlng_to_cell(lat, lon, res)` — lat first, integer IDs — reprojecting DuckDB Spatial Arrow exports to `EPSG:4326` for `lonboard`.)*
 
 ### 3.1 Migration Map from Existing Standalone DuckDB Databases
 
@@ -423,4 +427,4 @@ SELECT count(*) AS snapshots, max(snapshot_time) AS latest FROM ducklake_snapsho
 SELECT table_name, file_count, file_size_bytes FROM ducklake_table_info('ecore_lake') ORDER BY file_size_bytes DESC;
 ```
 
-**Two-component backup:** Always back up **both** (a) the SQL catalog (`metadata.ducklake` closed copy, `metadata.sqlite` backup, or `pg_dump`) **and** (b) the `DATA_PATH` Parquet directory (matching snapshot/timestamp!). Remember that DuckLake metadata is tiny compared to raw `raw.zarr.zip` archives; keep `metadata.ducklake` snapshots synced atomically to `/eagle` after every PBS job completes cleanly.
+**Two-component stop-and-copy backup:** DuckLake's backup docs require **stopping the Quack server** before running `COPY FROM DATABASE` on the underlying `.ducklake` file (online backups are only native on the PostgreSQL 17 twin via `pg_dump`/PITR). Always back up **both** (a) the SQL catalog and (b) the matching `DATA_PATH` Parquet prefix. Sync snapshots atomically to `/eagle` (or Cubo³ ZFS + R2) after every clean run, and **quarantine any DuckLake Spec 2.0 testing** (`AUTOMATIC_MIGRATION true`) to a cloned shadow catalog because migrations are irreversible.

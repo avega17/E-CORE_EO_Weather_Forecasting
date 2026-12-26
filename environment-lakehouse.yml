@@ -1,0 +1,46 @@
+# Isolated PV-S3 lakehouse & DuckDB 2.0 LTS environment (Sprint 0).
+# Do NOT upgrade active DuckDB 1.x ingestion/processing environments
+# (ecore-weather, ecore-processing, ecore-model, jobs/environment-polaris.yml).
+#
+# Post-create extension check (DuckDB 2.0.1 smoke-tested with ducklake + quack):
+#   python -c "import duckdb; c=duckdb.connect(); c.execute('INSTALL ducklake; INSTALL quack; LOAD ducklake; LOAD quack;')"
+# Optional dbt v2 (Fusion) CLI is installed separately from Python dbt-duckdb
+# pending Sprint 1 ADBC/DuckDB 2.0/Quack compatibility verification.
+name: ecore-lakehouse
+channels:
+  - conda-forge
+dependencies:
+  - python=3.12
+  - pip
+  - numpy>=2,<3
+  - pandas>=2.2,<3
+  - xarray>=2026.7.0
+  - dask
+  - distributed
+  - pyarrow
+  - scipy
+  - pyresample
+  - satpy
+  - pyproj
+  - shapely
+  - scikit-image
+  - eccodes
+  - pygrib
+  - rasterio
+  - rioxarray
+  - h5py
+  - h5netcdf
+  - netcdf4<1.7.3
+  - zarr=3.3.0
+  - boto3
+  - s3fs
+  - pyyaml
+  - psutil
+  - pytest
+  - python-dotenv
+  - tabulate
+  - pip:
+      - duckdb>=2.0.1,<2.1
+      - dbt-duckdb>=1.12,<2
+      - obstore==0.11.1
+      - pysteps

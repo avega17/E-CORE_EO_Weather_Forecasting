@@ -68,48 +68,48 @@ ATTACH 'ducklake:/nvme/ecore-lakehouse/metadata.ducklake' AS ecore_lake
   (DATA_PATH '/eagle/lighthouse-upr/ecore_eo_datasets/lakehouse/');
 -- Loopback on Surya-III (default port 9494, plain HTTP on localhost):
 CALL quack_serve('quack:localhost:9494', token = getenv('ECORE_QUACK_TOKEN'));
--- Multi-node Polaris head node (requires allow_other_hostname = true):
--- CALL quack_serve('quack:0.0.0.0:9494', allow_other_hostname = true, token = getenv('ECORE_QUACK_TOKEN'));
+-- Remote LAN/Polaris access: bind localhost behind a TLS proxy (Caddy/Nginx) or
+-- isolated private VLAN firewall; allow_other_hostname = true is test-only!
 -- Identify node for telemetry logs:
 CALL quack_identify(name = 'polaris-head', provider = 'alcf', meta = '{"role":"catalog"}');
 ```
 
 ```sql
--- Client side (Dask workers, Python scripts, notebooks, dbt):
+-- Client side (split-plane: metadata SQL via Quack, bulk GeoParquet direct from storage):
 INSTALL ducklake;
 INSTALL quack;
 CREATE SECRET ecore_quack_secret (
   TYPE quack,
   TOKEN getenv('ECORE_QUACK_TOKEN'),
-  SCOPE 'quack:127.0.0.1:9494'
+  SCOPE 'quack:127.0.0.1:9494'  -- DuckDB 2.0.1+: include explicit host AND port
 );
 ATTACH 'ducklake:quack:127.0.0.1:9494' AS ecore_lake
   (DATA_PATH '/mnt/p/ecore_eo_datasets/lakehouse/');
 USE ecore_lake;
--- Optional for remote non-TLS internal fabric:
--- ATTACH 'ducklake:quack:<head-ip>:9494' AS ecore_lake (TOKEN '...', DISABLE_SSL true);
+-- Optional for remote non-TLS isolated private VLAN (use host+port scoped secret):
+-- ATTACH 'ducklake:quack:<head-ip>:9494' AS ecore_lake (DISABLE_SSL true);
 ```
 
 Critical operational nuances verified from upstream docs:
 
-1. **No `//` authority path required & port is `9494`:** Use `quack:localhost`, `quack:127.0.0.1:9494`, or `quack:<host>:9494`. (Quack also accepts `quack://localhost`, defaulting to port `9494`, but does **not** route database names in URL paths like `/ecore`.)
-2. **All clients must see `DATA_PATH`:** Quack coordinates catalog SQL/metadata and WAL-serialized query execution; DuckLake Parquet files at `DATA_PATH` are read/written directly by clients. Never set `DATA_PATH` to node-local `/local/scratch` in a multi-node job.
-3. **Authentication & credentials:** Tokens come strictly from an ephemeral runtime environment variable (`ECORE_QUACK_TOKEN`, generated per PBS allocation via `secrets.token_urlsafe(32)` or stored in an untracked local file with `0600` permissions) — never committed in YAML, notebooks, Git, or stdout logs.
-4. **Data inlining (`data_inlining_row_limit`):** Default is **`10`** rows (not unlimited). Tune per-table (e.g., `ALTER TABLE raw.scan_timestamps SET (data_inlining_row_limit = 500);`) to absorb small concurrent fetch/QC commits without small-Parquet-file explosion; sweep `{0, 10, 100, 500, 1000}` in the Sprint 1 COST benchmark. Flush inlined rows periodically during compaction.
-5. **Non-transactional `set_option()` on Quack:** Per [DuckLake Configuration](https://ducklake.select/docs/stable/duckdb/usage/configuration), with a Quack catalog, changes made via `CALL ... set_option(...)` are **not undone by `ROLLBACK`**. Apply schema/table options outside worker retry loops.
-6. **`SET SORTED BY` parallel-insert caveat:** Upstream [ducklake#1376](https://github.com/duckdb/ducklake/issues/1376) reports that parallel `INSERT` interleaves batches into overlapping min/max key ranges even when `SET SORTED BY` is configured. Run a **single-threaded compaction / rewrite pass** on `staging.*` tables after bulk ingestion so row-group pruning is genuinely disjoint.
-7. **Schema version opt-in:** Specify `DUCKLAKE_VERSION '1.1'` explicitly on catalog creation; upgrades never auto-migrate without `AUTOMATIC_MIGRATION`.
-8. **DuckDB 2.0 LTS dialect breaks:** Models/agents trained on DuckDB 1.x frequently hit 2.0 changes (e.g., lambdas use `lambda x: x + 1`, `~` is partial match, `//` by zero raises an error, and Python relational API dropped `fetchone()`). Install/reference the DuckDB 2.0 dialect skill (see [06 — Reference Library & Agent Skills](06_references_and_agent_skills.md)).
+1. **Split-plane `ducklake:quack:` is canonical (never direct `quack:`):** Always attach via `ATTACH 'ducklake:quack:<host>:9494'` (not direct `ATTACH 'quack:<host>:9494'`), port **`9494`**, no `/ecore` URL path. Under split-plane, Slab-011 / the PBS head node handles only metadata SQL, server-side `ducklake_commit` retries, and small inlined rows, while Surya-III (128 GB RAM) and Polaris compute nodes stream bulk GeoParquet directly from storage with DuckDB 2.0 Async I/O. Never set `DATA_PATH` to node-local `/local/scratch` in a multi-node job.
+2. **Networking, TLS proxy & secret scoping:** Tokens come strictly from `ECORE_QUACK_TOKEN` (generated per run via `secrets.token_urlsafe(32)` or `0600` untracked file). Under DuckDB `2.0.1+`, `CREATE SECRET` requires explicit **host and port** scoping. `allow_other_hostname = true` is **test-only** — bind `localhost:9494` behind a private LAN firewall or TLS reverse proxy configured with disabled response buffering (Nginx `proxy_buffering off`, Caddy `flush_interval -1`), `256M`/`256MB` body cap, `600s` read/send timeouts, and HTTP/1.1 keep-alive (or explicit `DISABLE_SSL true` strictly on an isolated private VLAN). Cap `memory_limit` on 16 GB Slab-011 (e.g., `10GB`) so stream buffers cannot starve macOS.
+3. **Security limitations (trusted single-team LAN only):** Do **not** rely on SQL-macro `quack_authentication_function` / `quack_authorization_function` hooks: any authenticated client can overwrite them ([duckdb-quack#325](https://github.com/duckdb/duckdb-quack/issues/325)), authz lacks the user principal (`#339`), `quack_serve` ignores `enable_external_access = false` (`#366`), and regex read-only macros are bypassed by DuckDB 2.0 data-modifying CTEs.
+4. **Banned Python/SQL client patterns & active Quack v3 defects:** Single Quack connections execute one statement at a time (concurrent cursors cancel one another — `#332`). Avoid `con.sql(q).fetchall()` and `PREPARE`+`EXECUTE` on DML (bind-time double execution — `#282`, `#374`), `?`/`$1`/`executemany` placeholders (`#323`), `Appender` (`#384`), and mixed local↔remote streaming scans (`#259`, `#371`, `#375`). Account for the hardcoded **5-second `cpp-httplib` write timeout** (`#354`), TCP listen backlog `5` (`#318`), heartbeat starvation behind long queries (`#367`), zombie queries on disconnect (`#368`), and `~10`-client `CREATE OR REPLACE TABLE AS SELECT` crashes (`#172`). Use `con.execute()` with idempotent batch writes and pre-create all DDL once before launching parallel workers.
+5. **Broken `ROLLBACK` & `set_option()` on Quack:** Beyond `CALL set_option(...)` not rolling back, [ducklake#1267](https://github.com/duckdb/ducklake/issues/1267) documents that Quack-backed DuckLake catalogs **silently fail to roll back** transactions. Do not rely on `ROLLBACK` for error recovery until patched; verify [ducklake#1805](https://github.com/duckdb/ducklake/issues/1805) (conflict cleanup deleting external Parquet registered via `ducklake_add_data_files()`) on your pinned 2.0.x binary before combining zero-copy registration with concurrent Quack writers.
+6. **Data inlining (`data_inlining_row_limit`) & `SET SORTED BY`:** Default is **`10`** rows. Tune per-table (`200–1000` for telemetry/header scans) and sweep `{0, 10, 100, 500, 1000}` in Sprint 1 COST benchmarks. Parallel `INSERT` interleaves `SORTED BY` ranges ([ducklake#1376](https://github.com/duckdb/ducklake/issues/1376)); run single-threaded compaction after bulk loads.
+7. **DuckDB `2.0.1` / `2.0.2 LTS` pin & spec versioning:** Lock to **`DuckDB 2.0.1+`** now (MotherDuck blocks `2.0.0`) and target **`2.0.2 LTS`** (tentatively Jan 13, 2027; supported through at least Oct 22, 2027). Storage format v69 / DuckLake 1.1 catalogs cannot be opened by DuckDB 1.5 clients even `READ_ONLY`. Note **DuckLake Extension v2.0** (shipped Oct 21, 2026) targets **Spec 1.1**; **Spec 2.0** (zero-copy branching `#2008`/`#2011`, REST API `rest_metadata_manager.cpp` + `#1969` commit grouping, protected snapshots, roles; incremental MVs demoted to Future Work) has **no release date** — keep `DUCKLAKE_VERSION '1.1'` and `AUTOMATIC_MIGRATION false`.
+8. **DuckDB 2.0 LTS dialect breaks & optional GPU note:** Watch for `lambda x: x + 1`, `~` partial match, `//` div-by-zero error, and dropped Python relation `fetchone()`. On Surya-III Linux, the **Sirius** CUDA 12/13 core extension offers an optional future SQL-acceleration experiment on RTX 5070 Ti (CPU fallback).
 
-### 2.2 Experimental-Risk Fallback Ladder
+### 2.2 Dual-Catalog Strategy & Fallback Ladder
 
-Because [Quack (`duckdb/duckdb-quack`)](https://github.com/duckdb/duckdb-quack) is officially labeled an **experimental pre-release extension**, `src/ecore_weather/catalog/ducklake.py` must isolate the catalog backend behind one factory function (`attach_catalog(profile)`) supporting three interchangeable DuckLake 1.1 catalog backends:
+Because [Quack (`duckdb/duckdb-quack`)](https://github.com/duckdb/duckdb-quack) remains **experimental/beta** (70 open issues, no HA/WAL replication, offline-only backups, and **DuckLake 2.0's REST API** increasingly absorbing multi-engine/RBAC serving), `src/ecore_weather/catalog/ducklake.py` isolates the backend behind `attach_catalog(profile)`. **PostgreSQL 17 is promoted from a cold fallback to an active RQ1 benchmark twin** — DuckLake 1.1 added PostgreSQL `VARIANT` inlining via `BYTEA`, accelerated 100k-row inlined commits **`102×`** (`0.13 s` vs. DuckDB `0.10 s`), accelerated 5,000-table DDL **`80×`** (`1.5 s` vs. `6.0 s`), and added lock-on-retry (`e08cf50`) complementing `SET ducklake_max_retry_count = 100`.
 
 | Priority | Backend URI | Multi-Process (1 Node) | Multi-Node (Polaris PBS) | Tradeoff / When to Use |
 | ---: | --- | :---: | :---: | --- |
-| **1 (Primary)** | `ducklake:quack:<host>:9494` | Yes | Yes | Zero external daemon deps; directly validates PV-S3 thesis architecture. **Gate test in Sprint 1** under 16–32 concurrent writers + retries. |
-| **2 (1-node fallback)** | `ducklake:sqlite:/nvme/.../metadata.sqlite` | Yes (DuckLake retries on lock) | No (unsafe over NFS/Lustre) | Battle-tested single-node fallback on Surya-III or 1-node Polaris if Quack hits pre-release bugs. |
-| **3 (Multi-node fallback)** | `ducklake:postgres:dbname=... host=<head>` | Yes | Yes (PG 12+) | Recommended production fallback for multi-node concurrent writes if Quack fails stress testing. Requires ephemeral Postgres on PBS head node (or Slab-011). |
+| **1 (Primary LAN)** | `ducklake:quack:<host>:9494` | Yes (`con.execute`) | Yes (guarded) | Native-type inlining (`UBIGINT` H3, dates, nested) + in-memory `ducklake_commit` retries. **Gate-test in Sprint 1**; requires guardrails above + stop-and-copy backups. |
+| **1b (Active RQ1 Twin / Multi-Node Fallback)** | `ducklake:postgres:dbname=... host=<head>` | Yes | Yes (PG 12+, pref. **PG 17**) | **Active benchmark twin & zero-code fallback** (`SET ducklake_max_retry_count = 100`). Online `pg_dump`/PITR, mature RBAC, cross-engine interop (DataFusion/Spark/Trino). Remaining gap vs. Quack: `VARCHAR`/`BYTEA` translation on inlined `UBIGINT`/dates/nested + network retry latency. |
+| **2 (1-node fallback)** | `ducklake:sqlite:/nvme/.../metadata.sqlite` | Yes (DuckLake retries on lock) | No (unsafe over NFS/Lustre) | Lightweight single-node fallback on Surya-III or 1-node Polaris if both Quack and PG are unavailable. |
 
 ## 3. Environment Isolation Strategy
 
@@ -121,7 +121,7 @@ Active environments **must not be upgraded in place** ([`AGENTS.md`](../../AGENT
 | `ecore-weather-polaris` | [`jobs/environment-polaris.yml`](../../jobs/environment-polaris.yml) | `>=1.4,<2` | **Unchanged.** Native ingestion on Polaris PBS. |
 | `ecore-processing` | [`environment-processing.yml`](../../environment-processing.yml) | `>=1.4,<2` | **Unchanged** until full-study 3 km baseline finishes. |
 | `ecore-model` | [`environment-model.yml`](../../environment-model.yml) | none | **Separate GPU env.** `torch==2.13.0+cu130`, `natten==0.21.7+torch2130cu130`, `nvidia-physicsnemo==2.2.2`, `earth2studio==0.20.0`. Verify Polaris A100 CUDA driver/wheel pair before training (currently Colab L4 tested only!). |
-| **`ecore-lakehouse` (NEW — Sprint 0/1)** | `environment-lakehouse.yml` | **`>=2.0,<2.1`** | **New isolated pilot env.** DuckDB 2.0 LTS, DuckLake 1.1 + Quack extensions, `dbt` v2 binary (or `dbt-core` + `dbt-duckdb` fallback), `pyarrow`, `zarr==3.3.0`, `xarray>=2026.7.0` (includes sharding corruption fix from `v2026.02.0`), `dask[distributed]`, `scipy`, `pyresample`, `satpy`, `rioxarray`, `rasterio`, `pyproj`, `shapely`, `scikit-image`, `pysteps`, `pyyaml`, `psutil`, `pytest`. |
+| **`ecore-lakehouse` (NEW — Sprint 0/1)** | [`environment-lakehouse.yml`](../../environment-lakehouse.yml) | **`>=2.0.1,<2.1`** | **New isolated pilot env.** DuckDB `2.0.1+` LTS (target `2.0.2` Jan 2027), DuckLake 1.1 + Quack extensions, **`dbt-duckdb` (`>=1.12,<2`)**, `pyarrow`, `zarr==3.3.0`, `xarray>=2026.7.0` (compatible w/ `2026.12.0`), `dask[distributed]`, `scipy`, `pyresample`, `satpy`, `rioxarray`, `rasterio`, `pyproj`, `shapely`, `scikit-image`, `pysteps`, `pyyaml`, `psutil`, `pytest`. |
 
 ## 4. Surgical Repository Refactoring Map
 

@@ -12,36 +12,35 @@ This document catalogs (A) verified official library, specification, and paper r
 - **DuckDB Quack Remote Protocol Overview (v3 / port `9494`):** https://duckdb.org/docs/2.0/quack/overview
 - **Quack Announcement Post (May 2026):** https://duckdb.org/2026/05/12/quack-remote-protocol
 - **Quack Reverse Proxy Security (1.5 / 2.0 pattern):** https://duckdb.org/docs/1.5/quack/setup/reverse_proxy
+- **DuckDB 2.0.1 LTS Release Post (Nov 20, 2026) & Release Calendar (`2.0.2` est. Jan 13, 2027):** https://duckdb.org/2026/11/20/announcing-duckdb-201 · https://duckdb.org/release_calendar.html
+- **Quack Security Docs:** https://duckdb.org/docs/2.0/quack/security
 - **Quack Troubleshooting:** https://duckdb.org/docs/2.0/quack/troubleshooting
 - **Quack GitHub Repository (experimental pre-release):** https://github.com/duckdb/duckdb-quack
+- **Quack Active Defects Tracked:** [`#282`](https://github.com/duckdb/duckdb-quack/issues/282) (bind double-exec), [`#323`](https://github.com/duckdb/duckdb-quack/issues/323) (placeholders), [`#325`](https://github.com/duckdb/duckdb-quack/issues/325) (auth takeover — see also [`#172`](https://github.com/duckdb/duckdb-quack/issues/172) CTAS crash, `#332` cancel, `#354` 5 s timeout, `#366` external access, `#367` lease drop, `#384` Appender)
 - **DuckLake Manifesto (*SQL as a Lakehouse Format*):** https://ducklake.select/manifesto/
-- **DuckLake 1.1 Installation (DuckDB / SQLite / PostgreSQL / Quack):** https://ducklake.select/docs/stable/duckdb/installation
-- **DuckLake Choosing a Catalog Database (incl. MySQL warning):** https://ducklake.select/docs/stable/duckdb/usage/choosing_a_catalog_database
-- **DuckLake Connecting & Attach Parameters:** https://ducklake.select/docs/stable/duckdb/usage/connecting
+- **DuckLake Development Roadmap (Spec 2.0 priorities):** https://ducklake.select/roadmap
+- **DuckLake 1.1 Installation, Connecting & Adding Files:** https://ducklake.select/docs/stable/duckdb/installation · https://ducklake.select/docs/stable/duckdb/usage/connecting · https://ducklake.select/docs/stable/duckdb/metadata/adding_files
+- **DuckLake Choosing a Catalog Database & Backups/Recovery:** https://ducklake.select/docs/stable/duckdb/usage/choosing_a_catalog_database · https://ducklake.select/docs/stable/duckdb/guides/backups_and_recovery
 - **DuckLake Configuration (`data_inlining_row_limit`, `set_option`):** https://ducklake.select/docs/stable/duckdb/usage/configuration
-- **DuckLake Data Inlining Docs:** https://ducklake.select/docs/stable/duckdb/advanced_features/data_inlining
-- **DuckLake Data Inlining Deep Dive (Apr 2, 2026):** https://ducklake.select/2026/04/02/data-inlining-in-ducklake/
-- **DuckLake 1.0 Release Post (Apr 13, 2026):** https://ducklake.select/2026/04/13/ducklake-10/
-- **DuckLake 1.1 Release Post (Oct 21, 2026):** https://ducklake.select/2026/10/21/ducklake-11/
-- **DuckLake Upserting (`MERGE INTO`):** https://ducklake.select/docs/stable/duckdb/usage/upserting
-- **DuckLake Schema Evolution:** https://ducklake.select/docs/stable/duckdb/usage/schema_evolution
-- **Known Issue — `SET SORTED BY` Parallel Insert Overlap (`#1376`):** https://github.com/duckdb/ducklake/issues/1376
+- **DuckLake Data Inlining Docs & Deep Dive (Apr 2, 2026):** https://ducklake.select/docs/stable/duckdb/advanced_features/data_inlining · https://ducklake.select/2026/04/02/data-inlining-in-ducklake/
+- **DuckLake 1.0 (Apr 13, 2026) & 1.1 Release Posts (Oct 21, 2026):** https://ducklake.select/2026/04/13/ducklake-10/ · https://ducklake.select/2026/10/21/ducklake-11/
+- **DuckLake Upserting (`MERGE INTO`) & Schema Evolution:** https://ducklake.select/docs/stable/duckdb/usage/upserting · https://ducklake.select/docs/stable/duckdb/usage/schema_evolution
+- **DuckLake Issues Tracked:** [`#1267`](https://github.com/duckdb/ducklake/issues/1267) (Quack `ROLLBACK`), [`#1376`](https://github.com/duckdb/ducklake/issues/1376) / [`#1894`](https://github.com/duckdb/ducklake/issues/1894) (`SET SORTED BY` overlap), [`#1805`](https://github.com/duckdb/ducklake/issues/1805) (external Parquet delete), [`#1847`](https://github.com/duckdb/ducklake/issues/1847) (commit stats reload), [`#1858`](https://github.com/duckdb/ducklake/issues/1858) (`expire_snapshots` stall), [`#1924`](https://github.com/duckdb/ducklake/issues/1924) (whole-file `DELETE` stats)
+- **MotherDuck Release Notes (DuckDB `2.0.1+`, no Quack / no nested schemas):** https://motherduck.com/docs/about-motherduck/release-notes/
 
 ### Transformation (dbt) & GeoParquet
-- **DuckDB Inside dbt v2 / Fusion (Sep 22, 2026, `catalogs.yml`):** https://duckdb.org/2026/09/22/dbt-fusion
-- **dbt DuckDB Setup Guide:** https://docs.getdbt.com/docs/local/connect-data-platform/duckdb-setup
-- **dbt DuckDB Configurations:** https://docs.getdbt.com/reference/resource-configs/duckdb-configs
-- **dbt-duckdb Python Adapter (legacy/fallback):** https://github.com/duckdb/dbt-duckdb
+- **dbt-duckdb Python Adapter (default; `threads: 1` on Quack — see [`#866`](https://github.com/duckdb/dbt-duckdb/issues/866), [`#882`](https://github.com/duckdb/dbt-duckdb/issues/882)):** https://github.com/duckdb/dbt-duckdb
+- **DuckDB Inside dbt v2 / Fusion (Sep 22, 2026, `catalogs.yml` — extension limitation noted):** https://duckdb.org/2026/09/22/dbt-fusion
+- **dbt DuckDB Setup & Configurations:** https://docs.getdbt.com/docs/local/connect-data-platform/duckdb-setup · https://docs.getdbt.com/reference/resource-configs/duckdb-configs
 - **MotherDuck Local DuckLake + dbt Cookbook:** https://motherduck.com/docs/cookbook/dbt-local-ducklake/
-- **GeoParquet 2.0 Specification:** https://geoparquet.org/releases/v2.0.0/
-- **GeoParquet 2.0 Release Announcement (Nov 24, 2026):** https://cloudnativegeo.org/blog/2026/11/geoparquet-2-0-released/
+- **GeoParquet 2.0 Specification & Release (Nov 24, 2026):** https://geoparquet.org/releases/v2.0.0/ · https://cloudnativegeo.org/blog/2026/11/geoparquet-2-0-released/
 - **GeoParquet Validator:** https://validator.geoparquet.org/
 
 ### Multidimensional Arrays, Resampling & Parallax
 - **Zarr-Python v3 Codecs API (`BloscCodec`, `zstd`):** https://zarr.readthedocs.io/en/stable/api/zarr/codecs/
 - **Zarr-Python v3 Arrays & Sharding:** https://zarr.readthedocs.io/en/v3.5.0/user-guide/arrays/
 - **Xarray Zarr Encoding Specification (`dimension_names`, consolidated metadata):** https://docs.xarray.dev/en/latest/internals/zarr-encoding-spec.html
-- **Xarray Release Notes (`v2026.02.0` sharding fix, `v2026.04.0` Zarr≥3, `v2026.09.0`):** https://docs.xarray.dev/en/v2026.09.0/whats-new.html
+- **Xarray Release Notes (`v2026.02.0` sharding fix, `v2026.04.0` Zarr≥3, `v2026.09.0`; Pillar 3 targets `2026.12.0`):** https://docs.xarray.dev/en/v2026.09.0/whats-new.html
 - **Earthmover — Accelerating Xarray with Zarr-Python 3:** https://earthmover.io/blog/xarray-open-zarr-improvements/
 - **Satpy `ParallaxCorrection` API:** https://satpy.readthedocs.io/en/latest/api/satpy.modifiers.parallax.html
 - **NOAA Enterprise Cloud Height ATBD (v3.4):** https://www.star.nesdis.noaa.gov/goesr/documents/ATBDs/Enterprise/ATBD_Enterprise_Cloud_Height_v3.4_2020-09.pdf
