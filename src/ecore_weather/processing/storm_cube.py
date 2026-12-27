@@ -153,7 +153,7 @@ def export_cube(units, elevation, output, location, storms=None, shard_time=0, w
     import multiprocessing
     from concurrent.futures import ProcessPoolExecutor
     import zarr
-    from zarr.codecs import BloscCodec
+    from zarr.codecs import BloscCodec, BloscShuffle
     from ecore_weather.core.transfer_budget import Budget
     from ecore_weather.processing.nwp import ForecastArchive
     from ecore_weather.processing.process_store import _initialize_worker
@@ -184,7 +184,7 @@ def export_cube(units, elevation, output, location, storms=None, shard_time=0, w
             raise ValueError('Demo hours must occur inside selected storm windows')
     times = np.unique(np.concatenate([sample_times(hour) for hours in windows.values() for hour in hours]))
     time_lookup = {int(t): i for i, t in enumerate(times.astype('int64'))}
-    codec = BloscCodec(cname='zstd', clevel=3)
+    codec = BloscCodec(cname='zstd', clevel=3, shuffle=BloscShuffle.shuffle)
     root.attrs.update(schema=2, grid=grid.attrs, units_by_band={name: ('1' if int(name[3:5]) <= 6 else 'K')
                                                               for name in CHANNELS})
     cube_array(root, 'time_ns', times.astype('int64'), ('time',))

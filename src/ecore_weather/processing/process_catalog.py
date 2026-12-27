@@ -15,7 +15,6 @@ from ecore_weather.processing.transforms import Recipe, align_observations, atom
 
 
 def build_index(location, preparation, start, end, recipe, index_path='results/dataset-processing/process.duckdb'):
-    import duckdb
     started = time.perf_counter()
     observations, archives = observation_index(location, start, end, recipe)
     if observations.empty:
@@ -36,8 +35,9 @@ def build_index(location, preparation, start, end, recipe, index_path='results/d
         temporary.replace(root / f'{name}.parquet')
     if str(Path(index_path).resolve()).startswith('/mnt/'):
         raise ValueError('Live processing DuckDB must remain Linux-local')
+    from ecore_weather.jobs.index import _connect_with_retry, _writer_lock
     Path(index_path).parent.mkdir(parents=True, exist_ok=True)
-    with duckdb.connect(str(index_path)) as con:
+    with _writer_lock(index_path), _connect_with_retry(Path(index_path), False, 30) as con:
         con.execute('CREATE TABLE IF NOT EXISTS processing_selections (id VARCHAR PRIMARY KEY, path VARCHAR, observations BIGINT, windows BIGINT, eligible BIGINT)')
         con.execute('INSERT OR REPLACE INTO processing_selections VALUES (?,?,?,?,?)',
                     [identity, str(root), len(observations), len(windows), int(windows.eligible.sum())])

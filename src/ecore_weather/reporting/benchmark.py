@@ -8,6 +8,7 @@ import sys
 import tempfile
 import time
 import re
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import asdict, replace
 from pathlib import Path
 
@@ -229,22 +230,6 @@ def plot_timings(table, label="variant"):
     return fig
 
 
-
-from concurrent.futures import ThreadPoolExecutor, as_completed
-from dataclasses import asdict, replace
-from pathlib import Path
-import tempfile
-import time
-
-import pandas as pd
-
-from ecore_weather.reporting import benchmark
-from ecore_weather.reporting import diagnostics
-from ecore_weather.sources import goes
-from ecore_weather.storage import archives as storage
-from ecore_weather.core.common import default_workers, write_json
-
-
 def validate(selection, workers=None, report_path=None, compare_mentor=True, save_figures=None):
     """Validate every selected MRMS file, or representative GOES scans.
 
@@ -252,6 +237,9 @@ def validate(selection, workers=None, report_path=None, compare_mentor=True, sav
     timings are correctness-test timings, not sequential fetch speed benchmarks.
     Only the concise result and explicitly requested figures survive success.
     """
+    from ecore_weather.reporting import diagnostics
+    from ecore_weather.sources import goes
+    from ecore_weather.storage import archives as storage
     workers = default_workers() if workers is None else workers
     start = time.perf_counter()
     result = {"selection_id": selection.id, "selection": selection.summary(), "workers": workers,
@@ -289,7 +277,7 @@ def validate(selection, workers=None, report_path=None, compare_mentor=True, sav
                     matches = tuple(m for m in selection.hourly_matches if m["asset_id"] in ids)
                     expected = tuple(m["slot_time"] for m in matches) or tuple(a.time for a in assets)
                     batch = replace(selection, assets=assets, hourly_matches=matches, expected_times=expected)
-                    _, rows = benchmark.run_mrms(batch, report_dir=root/f"batch-{i}",
+                    _, rows = run_mrms(batch, report_dir=root/f"batch-{i}",
                                                    variants=["legacy", "obstore-1"])
                     revised = rows[rows.variant != "legacy"]
                     return {"files": len(assets), "matched": int(revised.matches_legacy.sum()),
@@ -313,7 +301,7 @@ def validate(selection, workers=None, report_path=None, compare_mentor=True, sav
                 "unusual_hours": unusual.to_dict("records"),
                 "note": "Counts describe discovered objects; equality is checked only on representative scans."}
             assets = goes.benchmark_assets(selection)
-            table = benchmark.run_goes(selection, report_dir=root, assets=assets)
+            table = run_goes(selection, report_dir=root, assets=assets)
             result["tested_objects"] = [asdict(a) for a in assets]
             result["comparisons"] = table.to_dict("records")
             result["all_variables_match"] = bool(table.matches_full_file.all())

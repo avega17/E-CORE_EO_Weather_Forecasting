@@ -10,6 +10,9 @@ import fcntl
 import hashlib
 import json
 import os
+import shutil
+import tempfile
+import time
 from pathlib import Path
 from datetime import datetime, timezone
 from ecore_weather.core.common import utc
@@ -116,12 +119,12 @@ def record_fetch(report, path=None):
         for row in report.get('monthly_archives',[]):
             archive=Path(row.get('path',''))
             if archive.is_file() and (archive.parent/'complete.json').is_file():
-                con.execute('INSERT OR REPLACE INTO archives VALUES (?,?,?,?,?,?,?,?,?,?,?)',_archive_row(archive))
                 identity=_archive_row(archive)
+                con.execute('INSERT OR REPLACE INTO archives VALUES (?,?,?,?,?,?,?,?,?,?,?)',identity)
                 con.execute('INSERT OR REPLACE INTO tasks VALUES (?,?,?,?,?,?,?,?,?,?,?,?)',
                     [str(archive),os.getenv('ECORE_RUN_ID',run_id),source,identity[2],
                      str(identity[4])[:7] if identity[4] else None,identity[3],identity[6],identity[6],identity[6],
-                     'complete',__import__('time').time(),json.dumps(compact(row),default=str)])
+                     'complete',time.time(),json.dumps(compact(row),default=str)])
         con.execute('INSERT OR REPLACE INTO fetch_runs VALUES (?,?,?,?,?,?,?,?,?,?,?,?)',
             [run_id,source,report.get('archive_product',selection.get('product','unknown')),
              report.get('selection_id',''),report.get('root',''),utc(started).replace(tzinfo=None),
@@ -229,16 +232,6 @@ def import_operational_evidence(suite_directory='results/benchmarks/goes-final',
 
 
 
-import fcntl
-import json
-import os
-from pathlib import Path
-import shutil
-import tempfile
-import time
-
-from ecore_weather.jobs import index
-
 TABLE_KEYS = {
     'selections': 'selection_id', 'fetch_runs': 'run_id', 'archives': 'path',
     'jobs': 'run_id', 'tasks': 'task_id', 'benchmark_cases': 'case_id',
@@ -299,7 +292,7 @@ def merge_snapshots(inputs, destination, scratch, *, outcomes=None):
             raise FileNotFoundError(f'Missing closed index snapshot: {source}')
         if Path(str(source) + '.wal').exists():
             raise ValueError(f'Snapshot has a WAL; stop its writer before merging: {source}')
-    scratch = index.database_path(Path(scratch) / 'merge-work.duckdb').parent
+    scratch = database_path(Path(scratch) / 'merge-work.duckdb').parent
     scratch.mkdir(parents=True, exist_ok=True)
     target.parent.mkdir(parents=True, exist_ok=True)
     with (target.parent / (target.name + '.merge.lock')).open('a') as lock:
@@ -310,7 +303,7 @@ def merge_snapshots(inputs, destination, scratch, *, outcomes=None):
         with tempfile.TemporaryDirectory(prefix='ecore-index-merge-', dir=scratch) as work:
             fresh = Path(work) / 'merged.duckdb'
             counts = {}
-            with index.connect(fresh) as con:
+            with connect(fresh) as con:
                 columns = {t: [r[0] for r in con.execute(f'SELECT * FROM {t} LIMIT 0').description]
                            for t in TABLE_KEYS}
                 for number, source in enumerate(sources):

@@ -2,6 +2,7 @@
 from __future__ import annotations
 from ecore_weather.core.paths import repository_root
 from collections import defaultdict
+import contextlib
 import hashlib
 import importlib.metadata
 import json
@@ -270,18 +271,21 @@ def coverage_map(location, output=DEFAULT_OUTPUT, **filters):
     return fig,stats
 
 
+@contextlib.contextmanager
 def connection(output=DEFAULT_OUTPUT):
+    from ecore_weather.jobs.index import _connect_with_retry, _writer_lock
     out=Path(output);out.mkdir(parents=True,exist_ok=True)
-    con=duckdb.connect(str(out/'report.duckdb'))
-    con.execute('CREATE TABLE IF NOT EXISTS diagnostics (audit_key VARCHAR, path VARCHAR, product VARCHAR, band INTEGER, time TIMESTAMP, patch VARCHAR, payload JSON, PRIMARY KEY(audit_key,time,patch))')
-    con.execute('CREATE TABLE IF NOT EXISTS audits (audit_key VARCHAR PRIMARY KEY, path VARCHAR, archive_hash VARCHAR, code_hash VARCHAR, status VARCHAR, details JSON)')
-    con.execute('CREATE TABLE IF NOT EXISTS measurements (measurement_id VARCHAR PRIMARY KEY, kind VARCHAR, payload JSON)')
-    con.execute("""CREATE OR REPLACE VIEW visible_diagnostics AS
-        SELECT d.* FROM diagnostics d JOIN audits a USING(audit_key)
-        QUALIFY row_number() OVER (
-            PARTITION BY d.path,d.band,d.time,d.patch
-            ORDER BY (a.code_hash='native-quality-v1') DESC, a.audit_key DESC)=1""")
-    return con
+    db_path=out/'report.duckdb'
+    with _writer_lock(db_path), _connect_with_retry(db_path, False, 30) as con:
+        con.execute('CREATE TABLE IF NOT EXISTS diagnostics (audit_key VARCHAR, path VARCHAR, product VARCHAR, band INTEGER, time TIMESTAMP, patch VARCHAR, payload JSON, PRIMARY KEY(audit_key,time,patch))')
+        con.execute('CREATE TABLE IF NOT EXISTS audits (audit_key VARCHAR PRIMARY KEY, path VARCHAR, archive_hash VARCHAR, code_hash VARCHAR, status VARCHAR, details JSON)')
+        con.execute('CREATE TABLE IF NOT EXISTS measurements (measurement_id VARCHAR PRIMARY KEY, kind VARCHAR, payload JSON)')
+        con.execute("""CREATE OR REPLACE VIEW visible_diagnostics AS
+            SELECT d.* FROM diagnostics d JOIN audits a USING(audit_key)
+            QUALIFY row_number() OVER (
+                PARTITION BY d.path,d.band,d.time,d.patch
+                ORDER BY (a.code_hash='native-quality-v1') DESC, a.audit_key DESC)=1""")
+        yield con
 
 
 def _diagnose(location, output=DEFAULT_OUTPUT, full=False, batch_frames=8, memory_mib=512,
